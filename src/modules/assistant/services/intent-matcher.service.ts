@@ -434,6 +434,18 @@ export class IntentMatcherService {
     const raw = userMessage.trim();
     const normalized = raw.toLowerCase();
 
+    // 0. Check for pure conversational greetings / small talk (never hijack tool requests)
+    if (!documentContext) {
+      const conversationalMatch = this.matchConversationalIntent(
+        normalized,
+        raw,
+        conversationId
+      );
+      if (conversationalMatch) {
+        return conversationalMatch;
+      }
+    }
+
     // 1. Check for Multi-step Workflow
     const workflowMatch = this.detectWorkflow(normalized, raw);
     if (workflowMatch) {
@@ -591,6 +603,74 @@ export class IntentMatcherService {
       explanation,
       requiredInputs: bestMatch.feature.supportedInputs,
       navigationRoute: bestMatch.feature.navigationRoute,
+      workflowSteps: [],
+      needsClarification: false,
+    };
+  }
+
+  /**
+   * Matches pure conversational greetings, gratitude, farewells, and capability queries
+   * so users never receive a "couldn't find a matching tool" error for simple small talk.
+   * Uses anchored patterns so messages like "hi, compress this pdf" still route to tools.
+   */
+  private static matchConversationalIntent(
+    normalized: string,
+    raw: string,
+    conversationId: string
+  ): RecommendationResult | null {
+    const cleaned = normalized.replace(/[!.,?~]+$/g, "").trim();
+    if (!cleaned) return null;
+
+    const greetingRegex =
+      /^(hi+|he+y+|he+l+o+|hai+|yo+|hola|namaste|vanakkam|good\s+(morning|afternoon|evening|night)|gm|gn)(\s+(there|vertex(\s*ai)?|assistant|team|bot|buddy|bro|friend))?$/i;
+    const howAreYouRegex =
+      /^(how\s+(are|r)\s+(you|u)(\s+doing)?|hru|how'?s\s+it\s+going|what'?s\s+up|whats\s+up|sup)$/i;
+    const gratitudeRegex =
+      /^(thanks?|thank\s+(you|u)(\s+(so\s+much|a\s+lot|very\s+much))?|thx|ty|appreciate\s+it)$/i;
+    const farewellRegex =
+      /^(bye+|goodbye|good\s+bye|see\s+(you|ya)(\s+later)?|cya|take\s+care)$/i;
+    const capabilitiesRegex =
+      /^(who\s+are\s+you|what\s+can\s+you\s+do|what\s+do\s+you\s+do|help|help\s+me)$/i;
+
+    let detectedIntent: string | null = null;
+    let explanation: string | null = null;
+
+    if (greetingRegex.test(cleaned)) {
+      detectedIntent = "greeting";
+      explanation =
+        "Hi there! 👋 I'm VertexAI, your document assistant. I can help you compress, merge, split, edit, protect, sign, convert, summarize, or translate PDFs and documents. What would you like to work on today?";
+    } else if (howAreYouRegex.test(cleaned)) {
+      detectedIntent = "how_are_you";
+      explanation =
+        "I'm doing great and ready to help! 😊 Attach a PDF or tell me what you'd like to do — like compressing, merging, converting, summarizing, or translating a document.";
+    } else if (gratitudeRegex.test(cleaned)) {
+      detectedIntent = "gratitude";
+      explanation =
+        "You're welcome! Let me know anytime you need help with another PDF or document task.";
+    } else if (farewellRegex.test(cleaned)) {
+      detectedIntent = "farewell";
+      explanation =
+        "Goodbye! Feel free to come back anytime you need help with your documents.";
+    } else if (capabilitiesRegex.test(cleaned)) {
+      detectedIntent = "capabilities";
+      explanation =
+        "I'm VertexAI, your assistant inside Vertex Docs. I can help you with:\n• PDF Tools: Merge, split, organize, compress, rotate, watermark, redact, protect, unlock, and sign\n• Conversions: Word, Excel, PowerPoint, JPG, HTML, TXT, and Markdown\n• AI Insights: Summarize, translate, OCR, and document Q&A\n• Storage: Local Vault and Cloud Vault access\n\nJust attach a file or tell me what you want to do!";
+    }
+
+    if (!detectedIntent || !explanation) {
+      return null;
+    }
+
+    return {
+      conversationId,
+      message: raw,
+      detectedIntent,
+      confidence: 0.95,
+      recommendedFeature: null,
+      alternativeFeatures: [],
+      explanation,
+      requiredInputs: [],
+      navigationRoute: "",
       workflowSteps: [],
       needsClarification: false,
     };
